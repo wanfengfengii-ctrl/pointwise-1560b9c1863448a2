@@ -7,6 +7,7 @@ from review.by_seat import group_by_listening_seat, select_report_seat
 from review.coverage import summarize_coverage
 from review.origins import resolve_receipt_origin
 from score.beats import BeatRange
+from takegroup import monitor as monitor_store
 
 
 @dataclass(frozen=True)
@@ -44,21 +45,52 @@ def read_closeout(connection: Connection, closeout_id: object) -> Closeout:
     return Closeout(row['closeout_id'], row['session_id'], beats, json.loads(row['members']))
 
 
+def _take_group_section(connection: Connection, session_id: str) -> dict | None:
+    group = monitor_store.selected_group(connection, session_id)
+    if group is None:
+        return None
+    selected_take_id = group.decision['take_id']
+    selected_frames = next(
+        item['frames'] for item in group.takes if item['take_id'] == selected_take_id
+    )
+    return {
+        'group_id': group.group_id,
+        'selected_take_id': selected_take_id,
+        'selected_frames': selected_frames,
+        'decision_origin': {
+            'role': group.decision_role,
+            'request_id': group.decision_request_id,
+        },
+    }
+
+
 def report_closeout(connection: Connection, closeout_id, seat=None) -> dict:
+    from takegroup.delivery import augment_receipt, is_group_receipt
+
     snapshot = read_closeout(connection, closeout_id)
     selected = select_report_seat(snapshot.members, seat)
     seats = {}
     for listener, refs in selected.items():
-        deliveries = [
-            resolve_receipt_origin(connection, snapshot.session_id, listener, ref['frame'], ref['receipt_id'])
-            for ref in refs
-        ]
+        deliveries = []
+        for ref in refs:
+            if is_group_receipt(connection, ref['receipt_id']):
+                deliveries.append(augment_receipt(connection, ref['receipt_id']))
+            else:
+                deliveries.append(
+                    resolve_receipt_origin(
+                        connection, snapshot.session_id, listener, ref['frame'], ref['receipt_id'],
+                    )
+                )
         coverage = summarize_coverage(snapshot.beats, (delivery['frame'] for delivery in deliveries))
         seats[listener] = {'deliveries': deliveries, 'coverage': coverage.as_json()}
-    return {
+    result = {
         'status': 'report',
         'closeout_id': snapshot.closeout_id,
         'session_id': snapshot.session_id,
         **snapshot.beats.as_json(),
         'seats': seats,
     }
+    take_group = _take_group_section(connection, snapshot.session_id)
+    if take_group is not None:
+        result['take_group'] = take_group
+    return result

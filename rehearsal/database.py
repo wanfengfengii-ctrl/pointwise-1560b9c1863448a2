@@ -4,7 +4,7 @@ from pathlib import Path
 
 
 _APPLICATION_ID = 0x59514D58
-_SCHEMA_VERSION = 1
+_SCHEMA_VERSION = 2
 _SCHEMA = (
     '''CREATE TABLE scores (
         score_id INTEGER PRIMARY KEY,
@@ -66,6 +66,62 @@ _SCHEMA = (
         first_frame TEXT NOT NULL,
         last_frame TEXT NOT NULL,
         members TEXT NOT NULL
+    )''',
+    '''CREATE TABLE take_groups (
+        session_id TEXT NOT NULL REFERENCES sessions(session_id),
+        group_id TEXT NOT NULL,
+        source TEXT NOT NULL,
+        first_frame INTEGER NOT NULL,
+        last_frame INTEGER NOT NULL,
+        policy TEXT NOT NULL CHECK (policy IN ('first_listen', 'explicit')),
+        takes TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('loaded', 'transferred', 'selected')),
+        decision TEXT,
+        decision_role TEXT,
+        decision_request_id TEXT,
+        compatible_take_ids TEXT,
+        PRIMARY KEY (session_id, group_id)
+    )''',
+    '''CREATE TABLE take_requests (
+        session_id TEXT NOT NULL,
+        request_id TEXT NOT NULL,
+        action TEXT NOT NULL,
+        params TEXT NOT NULL,
+        response TEXT NOT NULL,
+        PRIMARY KEY (session_id, request_id)
+    )''',
+    '''CREATE TABLE group_deliveries (
+        receipt_id INTEGER PRIMARY KEY REFERENCES deliveries(receipt_id),
+        session_id TEXT NOT NULL,
+        group_id TEXT NOT NULL,
+        seat TEXT NOT NULL,
+        frame INTEGER NOT NULL,
+        request_id TEXT NOT NULL,
+        take_ids TEXT NOT NULL,
+        UNIQUE (session_id, seat, request_id)
+    )''',
+    '''CREATE TABLE portable_groups (
+        session_id TEXT NOT NULL,
+        group_id TEXT NOT NULL,
+        source TEXT NOT NULL,
+        first_frame INTEGER NOT NULL,
+        last_frame INTEGER NOT NULL,
+        takes TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('loaded', 'transferred', 'selected')),
+        decision TEXT,
+        decision_request_id TEXT,
+        PRIMARY KEY (session_id, group_id)
+    )''',
+    '''CREATE TABLE portable_requests (
+        session_id TEXT NOT NULL,
+        request_id TEXT NOT NULL,
+        action TEXT NOT NULL,
+        params TEXT NOT NULL,
+        response TEXT NOT NULL,
+        PRIMARY KEY (session_id, request_id)
+    )''',
+    '''CREATE TABLE portable_sessions (
+        session_id TEXT PRIMARY KEY NOT NULL
     )''',
 )
 

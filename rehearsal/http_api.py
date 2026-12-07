@@ -17,6 +17,8 @@ from review.closeout import report_closeout
 from score.publication import publish_score
 from source.frames import ConclusionConflict
 from source.intake import send_frame
+from takegroup import TakeGroupConflict
+from takegroup.http_dispatch import dispatch_take_group
 
 
 _OPERATIONS = {
@@ -28,6 +30,7 @@ _OPERATIONS = {
     '/finish': finish_session,
     '/report': report_closeout,
 }
+_PORTABLE_OPERATIONS = {'/take-group': None}
 _MAX_BODY = 1024 * 1024
 
 
@@ -77,6 +80,9 @@ class RehearsalRequestHandler(BaseHTTPRequestHandler):
             self._error(404, 'not_found', 'operation not found')
 
     def do_POST(self) -> None:
+        if self.path == '/take-group':
+            self._handle_take_group()
+            return
         operation = self.server.operations.get(self.path)
         if operation is None:
             self._error(404, 'not_found', 'operation not found')
@@ -97,7 +103,25 @@ class RehearsalRequestHandler(BaseHTTPRequestHandler):
             self._error(400, 'invalid_request', str(error))
         except KeyError as error:
             self._error(404, 'not_found', str(error.args[0]))
-        except (StageConflict, ConclusionConflict) as error:
+        except (StageConflict, ConclusionConflict, TakeGroupConflict) as error:
+            self._error(409, 'conflict', str(error))
+        except (sqlite3.Error, RuntimeError) as error:
+            self.log_error('%s', error)
+            self._error(500, 'service_error', 'failed to complete operation')
+        else:
+            self._reply(202 if result['status'] == 'waiting' else 200, result)
+
+    def _handle_take_group(self) -> None:
+        try:
+            body = self._read_body()
+            with closing(open_database(self.server.database)) as connection:
+                with write_transaction(connection):
+                    result = dispatch_take_group(connection, self.server.role, body)
+        except ValueError as error:
+            self._error(400, 'invalid_request', str(error))
+        except KeyError as error:
+            self._error(404, 'not_found', str(error.args[0]))
+        except TakeGroupConflict as error:
             self._error(409, 'conflict', str(error))
         except (sqlite3.Error, RuntimeError) as error:
             self.log_error('%s', error)
@@ -118,7 +142,7 @@ class RehearsalHTTPServer(ThreadingHTTPServer):
             raise ValueError('unknown station role')
         self.database = database
         self.role = role
-        self.operations = _OPERATIONS if role == 'monitor' else {}
+        self.operations = _OPERATIONS if role == 'monitor' else dict.fromkeys(_PORTABLE_OPERATIONS)
         super().__init__((host, port), RehearsalRequestHandler)
 
     def get_request(self):
